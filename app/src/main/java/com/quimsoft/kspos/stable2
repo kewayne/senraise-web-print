@@ -1,0 +1,137 @@
+package com.quimsoft.kspos;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.RemoteException;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.sunmi.peripheral.printer.InnerPrinterCallback;
+import com.sunmi.peripheral.printer.InnerPrinterManager;
+import com.sunmi.peripheral.printer.InnerResultCallback;
+import com.sunmi.peripheral.printer.SunmiPrinterService;
+
+public class MainActivity extends AppCompatActivity {
+    private WebView webView;
+    private SunmiPrinterService sunmiPrinterService;
+    private boolean isPrinterServiceConnected = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        webView = findViewById(R.id.webview);
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient());
+        WebSettings webSettings = webView.getSettings();
+        webSettings.setJavaScriptEnabled(true);
+        webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        webView.addJavascriptInterface(new WebAppInterface(), "Android");
+        webView.loadUrl("https://camipos.com/");
+        connectToSunmiPrinterService();
+    }
+    private void connectToSunmiPrinterService() {
+        InnerPrinterCallback innerPrinterCallback = new InnerPrinterCallback() {
+            @Override
+            protected void onConnected(SunmiPrinterService service) {
+                showToast("Printer service connected");
+                sunmiPrinterService = service;
+                isPrinterServiceConnected = true;
+            }
+
+            @Override
+            protected void onDisconnected() {
+                showToast("Printer service disconnected");
+                sunmiPrinterService = null;
+                isPrinterServiceConnected = false;
+            }
+        };
+        try {
+            InnerPrinterManager.getInstance().bindService(this, innerPrinterCallback);
+        } catch (Exception e) {
+            e.printStackTrace();
+            showToast("Failed to bind printer service: " + e.getMessage());
+        }
+    }
+
+    // Clase para la interfaz de JavaScript
+    private class WebAppInterface {
+        @JavascriptInterface
+        public void printsv2(String data) {
+            new Thread(() -> {
+                Base64Utils base64Utils = new Base64Utils();
+                Bitmap bitmap = base64Utils.decode(data);
+
+                // Check if Sunmi printer service is connected
+                if (!isPrinterServiceConnected) {
+                    showToast("Printer service is not connected");
+                    return;
+                }
+
+                // Check if bitmap decoding was successful
+                if (bitmap == null) {
+                    showToast("Error decoding bitmap from Base64");
+                    return;
+                }
+
+                try {
+                    sunmiPrinterService.printBitmap(bitmap, resultCallback);
+                    sunmiPrinterService.printBitmap(bitmap, resultCallback);
+                    sunmiPrinterService.printerInit(resultCallback);
+                } catch (RemoteException e) {
+                    e.printStackTrace();
+                    showToast("Failed to print bitmap: " + e.getMessage());
+                }
+            }).start();
+        }
+    }
+
+    public class Base64Utils {
+        public Bitmap decode(String base64Str) {
+            try {
+                byte[] decodedBytes = Base64.decode(base64Str, Base64.DEFAULT);
+                return BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length);
+            } catch (IllegalArgumentException e) {
+                e.printStackTrace();
+                return null;
+            }
+        }
+    }
+
+    public void showToast(final String message) {
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(getApplicationContext(), message, Toast.LENGTH_SHORT).show());
+    }
+
+    InnerResultCallback resultCallback = new InnerResultCallback() {
+        @Override
+        public void onRunResult(boolean isSuccess) {
+            showToast("Print run result: " + isSuccess);
+        }
+
+        @Override
+        public void onReturnString(String result) {
+            showToast("Print return string: " + result);
+        }
+
+        @Override
+        public void onRaiseException(int code, String msg) {
+            showToast("Print exception: " + code + ", " + msg);
+        }
+
+        @Override
+        public void onPrintResult(int code, String msg) {
+            showToast("Print result: " + code + ", " + msg);
+        }
+    };
+
+}
